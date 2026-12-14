@@ -11,6 +11,7 @@ from recipe_generator import (
     MAX_GARMENT_LEN,
     MAX_GOAL_LEN,
     MODELS,
+    SKILL_LEVELS,
     generate_upcycling_recipe,
     inspect_api_key,
     recipe_to_markdown,
@@ -37,7 +38,7 @@ def get_client(api_key: str) -> genai.Client:
 
 def render_recipe(recipe: dict) -> None:
     st.subheader(recipe["concept"])
-    st.caption(f"난이도: {recipe['difficulty']}")
+    st.caption(f"맞춤 난이도: {recipe['difficulty']}")
 
     st.markdown("#### 🧰 준비물")
     for item in recipe["materials"]:
@@ -54,7 +55,7 @@ def render_recipe(recipe: dict) -> None:
         for tip in recipe["precautions"]:
             st.warning(tip)
 
-    with st.expander("🖼️ 완성품 이미지 프롬프트 (이미지 생성 AI에 붙여넣기)"):
+    with st.expander("🖼️ 완성품 이미지 프롬프트 (텍스트 복사 전용 — 이미지 생성 AI에 붙여넣기)"):
         st.code(recipe["image_prompt"], language=None, wrap_lines=True)
 
     st.download_button(
@@ -66,8 +67,8 @@ def render_recipe(recipe: dict) -> None:
 
 
 st.title("🧵 업사이클링 레시피 생성기")
-st.write("안 입는 옷의 종류와 만들고 싶은 결과물을 알려주면, 초보자용 4단계 DIY 레시피를 만들어 드려요.")
-st.caption("무료 Gemini API로 동작해요. 입력한 내용은 Google 제품 개선에 활용될 수 있으니 개인정보는 적지 마세요.")
+st.write("안 입는 옷의 종류, 바느질 실력, 만들고 싶은 결과물을 알려주면 맞춤형 4단계 DIY 레시피를 만들어 드려요.")
+st.caption("무료 Gemini API로 동작하며 입력 내용은 저장되지 않습니다. 단, Google 무료 티어 정책상 개인정보는 입력하지 마세요.")
 
 api_key, key_problems = inspect_api_key(read_setting("GEMINI_API_KEY"))
 if not api_key:
@@ -80,17 +81,26 @@ for problem in key_problems:
 preferred = read_setting("GEMINI_MODEL").strip()
 models = ([preferred] if preferred else []) + [m for m in MODELS if m != preferred]
 
+st.session_state.setdefault("request_count", 0)
+st.session_state.setdefault("last_request_at", 0.0)
+
 with st.form("recipe_form"):
     garment = st.text_input("버릴 옷 종류", max_chars=MAX_GARMENT_LEN, placeholder="예: 와이드 청바지")
+    skill_level = st.radio(
+        "나의 바느질 실력 (난이도 선택)",
+        options=SKILL_LEVELS,
+        horizontal=True,
+        help="선택한 실력에 맞춰 재봉 기법과 도구 난이도가 달라져요.",
+    )
     goal = st.text_area(
         "업사이클링 목표",
         max_chars=MAX_GOAL_LEN,
-        placeholder="예: 가방으로 만들고 싶어요. 바느질은 처음이에요.",
+        placeholder="예: 여름용 미니 토트백으로 만들고 싶어요.",
     )
     submitted = st.form_submit_button("레시피 만들기", type="primary")
 
-st.session_state.setdefault("request_count", 0)
-st.session_state.setdefault("last_request_at", 0.0)
+remaining = max(0, MAX_REQUESTS_PER_SESSION - st.session_state["request_count"])
+st.caption(f"이번 세션 남은 생성 횟수: {remaining}/{MAX_REQUESTS_PER_SESSION}회 · 요청 간격 {COOLDOWN_SECONDS}초")
 
 if submitted:
     wait = COOLDOWN_SECONDS - (time.time() - st.session_state["last_request_at"])
@@ -103,8 +113,14 @@ if submitted:
     else:
         st.session_state["request_count"] += 1
         st.session_state["last_request_at"] = time.time()
-        with st.spinner("레시피를 디자인하는 중이에요..."):
-            st.session_state["result"] = generate_upcycling_recipe(get_client(api_key), garment, goal, models)
+        with st.spinner(f"'{skill_level}' 난이도에 맞춰 레시피를 디자인하는 중이에요..."):
+            st.session_state["result"] = generate_upcycling_recipe(
+                get_client(api_key),
+                garment,
+                goal,
+                skill_level=skill_level,
+                models=models,
+            )
 
 # 결과는 session_state에 저장해 두므로, 화면이 다시 그려져도 API를 재호출하지 않습니다.
 result = st.session_state.get("result")
